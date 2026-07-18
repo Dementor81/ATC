@@ -1,0 +1,18 @@
+import type { Aircraft } from "../Aircraft";
+import type { EventBus } from "./EventBus";
+
+/** Single source of truth for every event that flows through the game. */
+export interface GameEvents {
+  aircraftSpawned: { aircraft: Aircraft };
+  aircraftRemoved: { aircraft: Aircraft };
+  aircraftSelected: { aircraft: Aircraft };
+  aircraftDeselected: { aircraft: Aircraft };
+  aircraftHeadingChanged: { aircraft: Aircraft };
+  aircraftReachedDestination: { aircraft: Aircraft };
+  aircraftMisled: { aircraft: Aircraft };
+  closeCallDetected: { a: Aircraft; b: Aircraft };
+  collisionDetected: { a: Aircraft; b: Aircraft };
+  simulationSpeedChanged: { speed: number };
+}
+
+export type GameEventBus = EventBus<GameEvents>;
