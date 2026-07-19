@@ -1,0 +1,22 @@
+ICAO;Airline;Call sign;language;probability
+TOM;TUI Airways;TOM JET;germany;7
+EZY;easyJet;EASY;United Kingdom;7
+KLM;KLM;K L M;neatherlands;9
+LZB;Bulgaria Air;FLYING BULGARIA;bulgaria;2
+THY;Turkish Airlines;TURKISH;turkey;3
+DLH;Lufthansa;Lufthansa;germany;10
+PGT;Pegasus Airlines;SUNTURK;turkey;1
+RYR;Ryanair;Ryanair;united kindom;7
+ENT;Enter Air;Enter;poland;1
+AUA;Austrian Airlines;Austrian;austria;4
+EWG;Eurowings;EUROWINGS;germany;6
+AFR;Air France;air france;France;6
+BAW;British Airways;SPEEDBIRD;United Kingdom;7
+DLA;Air Dolomiti;DOLOMITI;Italy;5
+OCN;Discover Airlines;OCEAN;Germany;4
+DAL;Delta Air Lines;DELTA;United States;3
+CFG;Condor Flugdienst;CONDOR;Germany;5
+UAL;United Airlines;UNITED;United States;2
+CAL;China Airlines;DYNASTY;Taiwan;2
+LDA;Lauda Air;LAUDA AIR;Austria;1
+FIN;Finnair;FINNAIR;Finland;2

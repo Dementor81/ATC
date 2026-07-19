@@ -1,17 +1,18 @@
 import { Container, FederatedPointerEvent, Graphics } from "pixi.js";
+import { config } from "../config";
 import type { Aircraft } from "../domain/Aircraft";
 import type { Airspace } from "../domain/Airspace";
 import { headingToVector, vectorToHeading } from "../domain/math/angles";
 import type { Vector2 } from "../domain/math/Vector2";
 import type { Camera } from "../render/Camera";
 
-const PICK_RADIUS = 45;
 const MIN_DRAG = 12;
 const PREVIEW_LENGTH = 120;
 
-/** Translates pointer input into domain commands: select and drag-to-set-heading. */
+/** Translates pointer input into domain commands: select, heading drag, waiting drop. */
 export class InputController {
-  private dragging: Aircraft | null = null;
+  private headingDrag: Aircraft | null = null;
+  private waitingDrag: Aircraft | null = null;
   private pendingHeading: number | null = null;
   private readonly preview = new Graphics();
 
@@ -32,10 +33,20 @@ export class InputController {
 
   private onDown = (event: FederatedPointerEvent): void => {
     const world = this.camera.screenToWorld(event.global.x, event.global.y);
-    const aircraft = this.pick(world);
+    const waiting = this.pickWaiting(world);
+    if (waiting) {
+      this.airspace.deselect();
+      this.waitingDrag = waiting;
+      this.headingDrag = null;
+      this.pendingHeading = null;
+      return;
+    }
+
+    const aircraft = this.pickAirborne(world);
     if (aircraft) {
       this.airspace.select(aircraft);
-      this.dragging = aircraft;
+      this.headingDrag = aircraft;
+      this.waitingDrag = null;
       this.pendingHeading = null;
     } else {
       this.airspace.deselect();
@@ -43,31 +54,49 @@ export class InputController {
   };
 
   private onMove = (event: FederatedPointerEvent): void => {
-    if (!this.dragging) return;
     const world = this.camera.screenToWorld(event.global.x, event.global.y);
-    const toPointer = world.sub(this.dragging.position);
+
+    if (this.waitingDrag) {
+      this.waitingDrag.setPosition(world);
+      return;
+    }
+
+    if (!this.headingDrag) return;
+    const toPointer = world.sub(this.headingDrag.position);
     if (toPointer.length < MIN_DRAG) {
       this.pendingHeading = null;
       this.preview.clear();
       return;
     }
     this.pendingHeading = vectorToHeading(toPointer);
-    this.drawPreview(this.dragging, this.pendingHeading);
+    this.drawPreview(this.headingDrag, this.pendingHeading);
   };
 
-  private onUp = (): void => {
-    if (this.dragging && this.pendingHeading !== null) {
-      this.airspace.commandHeading(this.dragging, this.pendingHeading);
+  private onUp = (event: FederatedPointerEvent): void => {
+    if (this.waitingDrag) {
+      const world = this.camera.screenToWorld(event.global.x, event.global.y);
+      const hit = this.airspace.findRunwayAt(world);
+      if (hit) {
+        this.airspace.lineUp(this.waitingDrag, hit.airfield, hit.runway);
+      } else {
+        this.airspace.layoutHoldRow();
+      }
+      this.waitingDrag = null;
+      return;
     }
-    this.dragging = null;
+
+    if (this.headingDrag && this.pendingHeading !== null) {
+      this.airspace.commandHeading(this.headingDrag, this.pendingHeading);
+    }
+    this.headingDrag = null;
     this.pendingHeading = null;
     this.preview.clear();
   };
 
   /** Keep the drag preview anchored to the moving aircraft. */
   update(): void {
-    if (this.dragging && this.pendingHeading !== null) {
-      this.drawPreview(this.dragging, this.pendingHeading);
+    if (this.headingDrag && this.pendingHeading !== null) {
+      this.drawPreview(this.headingDrag, this.pendingHeading);
     }
   }
 
@@ -80,10 +109,25 @@ export class InputController {
       .stroke({ width: 2, color: 0xffd166 });
   }
 
-  private pick(world: Vector2): Aircraft | null {
+  private pickWaiting(world: Vector2): Aircraft | null {
     let best: Aircraft | null = null;
-    let bestDistance = PICK_RADIUS;
+    let bestDistance = config.aircraft.waitingSpriteSize * 1.4;
     for (const aircraft of this.airspace.all) {
+      if (!aircraft.isWaiting) continue;
+      const distance = aircraft.position.distanceTo(world);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = aircraft;
+      }
+    }
+    return best;
+  }
+
+  private pickAirborne(world: Vector2): Aircraft | null {
+    let best: Aircraft | null = null;
+    let bestDistance = config.aircraft.size * 1.7;
+    for (const aircraft of this.airspace.all) {
+      if (!aircraft.isAirborne) continue;
       const distance = aircraft.position.distanceTo(world);
       if (distance <= bestDistance) {
         bestDistance = distance;

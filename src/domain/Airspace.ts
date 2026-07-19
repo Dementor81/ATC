@@ -1,16 +1,24 @@
 import { config } from "../config";
-import { Aircraft } from "./Aircraft";
+import { Aircraft, type AircraftPhase } from "./Aircraft";
+import type { Airfield } from "./Airfield";
+import { AIRFIELDS } from "./airfields";
+import { makeFlightIdentity, pickAirline } from "./airlines";
 import type { Destination } from "./Destination";
 import { DESTINATIONS } from "./destinations";
 import { Edge } from "./Edge";
 import type { GameEventBus } from "./events/GameEvents";
-import { normalizeDeg, shortestDelta, vectorToHeading } from "./math/angles";
+import type { Runway } from "./Runway";
+import { normalizeDeg, turnDirection } from "./math/angles";
 import { Vector2 } from "./math/Vector2";
 
 /** A pair of aircraft that are closer than the minimum separation. */
 export type Conflict = readonly [Aircraft, Aircraft];
 
+export type RunwayHit = { airfield: Airfield; runway: Runway };
+
 const SPAWN_ATTEMPTS = 24;
+
+type Segment = readonly [number, number];
 
 /** Holds all active aircraft and runs the world simulation and detection. */
 export class Airspace {
@@ -25,6 +33,8 @@ export class Airspace {
   private readonly collisionPairs = new Set<string>();
   private spawnTimer = 0;
   private nextId = 1;
+  /** Wind direction the wind is FROM, degrees. */
+  readonly windFromDeg: number = Math.random() * 360;
 
   constructor(private readonly bus: GameEventBus) {}
 
@@ -57,6 +67,7 @@ export class Airspace {
   }
 
   select(aircraft: Aircraft): void {
+    if (!aircraft.isAirborne) return;
     if (this._selected === aircraft) return;
     this.deselect();
     this._selected = aircraft;
@@ -71,18 +82,76 @@ export class Airspace {
   }
 
   commandHeading(aircraft: Aircraft, heading: number): void {
-    aircraft.setTargetHeading(heading);
-    this.bus.emit("aircraftHeadingChanged", { aircraft });
+    if (!aircraft.isAirborne) return;
+    const direction = turnDirection(aircraft.heading, heading);
+    if (direction === null) return;
+    const target = normalizeDeg(heading);
+    aircraft.setTargetHeading(target);
+    this.bus.emit("aircraftHeadingChanged", { aircraft, heading: target, direction });
+  }
+
+  /** Place opening traffic already en route (interior, spaced, clear of edges/VORs). */
+  seedInitial(): void {
+    this.seedWaitingAtAirfield();
+    for (let i = 0; i < config.spawn.minActive; i++) {
+      if (!this.spawnInterior()) break;
+    }
+    this.spawnTimer = 0;
+  }
+
+  /** Park departures in the hold row at the first airfield. */
+  private seedWaitingAtAirfield(): void {
+    const airfield = AIRFIELDS[0];
+    if (!airfield) return;
+    for (let i = 0; i < config.spawn.waitingAtAirfield; i++) {
+      this.addAircraft(airfield.position, 0, this.randomDepartureDestination(), "waiting");
+    }
+    this.layoutHoldRow();
+  }
+
+  /** Arrange waiting aircraft in a row south of the primary airfield. */
+  layoutHoldRow(): void {
+    const airfield = AIRFIELDS[0];
+    if (!airfield) return;
+    const waiting = this.aircraft.filter((a) => a.isWaiting);
+    const { holdRowSpacing, holdRowOffsetY } = config.airfield;
+    const startX = airfield.position.x - ((waiting.length - 1) * holdRowSpacing) / 2;
+    const y = airfield.position.y + holdRowOffsetY;
+    waiting.forEach((aircraft, i) => {
+      aircraft.setPosition(new Vector2(startX + i * holdRowSpacing, y));
+    });
+  }
+
+  /** Place a waiting aircraft on a runway for departure (wind picks the end). */
+  lineUp(aircraft: Aircraft, airfield: Airfield, runway: Runway): void {
+    if (!aircraft.isWaiting) return;
+    const heading = runway.takeoffHeading(this.windFromDeg);
+    const threshold = runway.threshold(airfield.position, heading);
+    aircraft.lineUp(threshold, heading);
+    this.layoutHoldRow();
+  }
+
+  /** Nearest runway under a world point, or null if outside drop tolerance. */
+  findRunwayAt(point: Vector2): RunwayHit | null {
+    let best: RunwayHit | null = null;
+    let bestDistance: number = config.airfield.runwayDropSlop;
+    for (const airfield of AIRFIELDS) {
+      for (const runway of airfield.runways) {
+        const distance = runway.distanceToPoint(airfield.position, point);
+        if (distance <= bestDistance) {
+          bestDistance = distance;
+          best = { airfield, runway };
+        }
+      }
+    }
+    return best;
   }
 
   update(dtSeconds: number): void {
     this.spawnTimer += dtSeconds;
-    if (
-      this.spawnTimer >= config.spawn.intervalSeconds &&
-      this.aircraft.length < config.spawn.maxActive
-    ) {
+    if (this.spawnTimer >= config.spawn.intervalSeconds) {
       this.spawnTimer = 0;
-      this.spawn();
+      this.trySpawn();
     }
 
     for (const aircraft of this.aircraft) aircraft.update(dtSeconds);
@@ -91,29 +160,98 @@ export class Airspace {
     this.detectConflicts();
   }
 
-  private spawn(): void {
-    for (let attempt = 0; attempt < SPAWN_ATTEMPTS; attempt++) {
-      const entryEdge = this.randomEdge();
-      const position = this.pointOnEdge(entryEdge);
-      if (!this.isClearSpawn(position)) continue;
+  /**
+   * Spawn chance each interval: certain below minActive, then falls off sharply
+   * toward zero as the count approaches maxActive.
+   */
+  private spawnProbability(): number {
+    const n = this.aircraft.filter((a) => !a.isWaiting).length;
+    const { minActive, maxActive } = config.spawn;
+    if (n >= maxActive) return 0;
+    if (n < minActive) return 1;
+    const t = (n - minActive) / (maxActive - minActive);
+    return (1 - t) ** 4;
+  }
 
-      const destination = this.randomDestinationAwayFrom(entryEdge);
-      const heading = this.inwardHeading(entryEdge, position, destination.position);
+  /** Periodic spawn: in-flight or airport waiting (random), with fallback. */
+  private trySpawn(): void {
+    if (Math.random() >= this.spawnProbability()) return;
 
-      const aircraft = new Aircraft(
-        String(this.nextId++),
-        this.randomCallsign(),
-        position,
-        heading,
-        destination,
-        config.aircraft.speed,
-        config.aircraft.turnRate,
-      );
-      this.aircraft.push(aircraft);
-      this.bus.emit("aircraftSpawned", { aircraft });
+    const airborne = this.aircraft.filter((a) => !a.isWaiting).length;
+    // Prefer airborne traffic until the minimum is met.
+    const wantAirport =
+      airborne >= config.spawn.minActive && Math.random() < config.spawn.airportChance;
+
+    if (wantAirport) {
+      if (this.spawnWaiting()) return;
+      this.spawnAtEdge();
       return;
     }
-    // Skip this tick if no clear spawn was found.
+    if (this.spawnAtEdge()) return;
+    this.spawnWaiting();
+  }
+
+  private spawnWaiting(): boolean {
+    const airfield = AIRFIELDS[0];
+    if (!airfield) return false;
+    const waiting = this.aircraft.filter((a) => a.isWaiting).length;
+    if (waiting >= config.spawn.maxWaiting) return false;
+
+    this.addAircraft(airfield.position, 0, this.randomDepartureDestination(), "waiting");
+    this.layoutHoldRow();
+    return true;
+  }
+
+  private spawnAtEdge(): boolean {
+    for (let attempt = 0; attempt < SPAWN_ATTEMPTS; attempt++) {
+      const entryEdge = this.randomEdge();
+      const position = this.randomClearPointOnEdge(entryEdge);
+      if (!position) continue;
+
+      this.addAircraft(
+        position,
+        this.randomInwardHeading(entryEdge),
+        this.randomDestinationAwayFrom(entryEdge),
+      );
+      return true;
+    }
+    return false;
+  }
+
+  private spawnInterior(): boolean {
+    for (let attempt = 0; attempt < SPAWN_ATTEMPTS; attempt++) {
+      const position = this.randomClearInteriorPoint();
+      if (!position) continue;
+
+      const destination = this.randomDestination();
+      const heading = Math.random() * 360;
+      this.addAircraft(position, heading, destination);
+      return true;
+    }
+    return false;
+  }
+
+  private addAircraft(
+    position: Vector2,
+    heading: number,
+    destination: Destination,
+    phase: AircraftPhase = "airborne",
+  ): void {
+    const { callsign, spokenCallsign, language } = makeFlightIdentity(pickAirline());
+    const aircraft = new Aircraft(
+      String(this.nextId++),
+      callsign,
+      spokenCallsign,
+      language,
+      position,
+      heading,
+      destination,
+      config.aircraft.speed,
+      config.aircraft.turnRate,
+      phase,
+    );
+    this.aircraft.push(aircraft);
+    this.bus.emit("aircraftSpawned", { aircraft });
   }
 
   private removeArrivedAndStrayed(): void {
@@ -121,6 +259,7 @@ export class Airspace {
     const { width, height } = config.world;
     for (let i = this.aircraft.length - 1; i >= 0; i--) {
       const aircraft = this.aircraft[i];
+      if (aircraft.isWaiting) continue;
       const p = aircraft.position;
       const strayed =
         p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin;
@@ -146,9 +285,11 @@ export class Airspace {
     const activeCollisions = new Set<string>();
 
     for (let i = 0; i < this.aircraft.length; i++) {
+      const a = this.aircraft[i];
+      if (!a.isAirborne) continue;
       for (let j = i + 1; j < this.aircraft.length; j++) {
-        const a = this.aircraft[i];
         const b = this.aircraft[j];
+        if (!b.isAirborne) continue;
         const distance = a.position.distanceTo(b.position);
         if (distance > config.aircraft.separation) continue;
 
@@ -188,12 +329,6 @@ export class Airspace {
     return a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
   }
 
-  private isClearSpawn(point: Vector2): boolean {
-    const min = config.spawn.minSeparation;
-    if (this.aircraft.some((a) => a.position.distanceTo(point) < min)) return false;
-    return DESTINATIONS.every((d) => d.position.distanceTo(point) >= min);
-  }
-
   private randomEdge(): Edge {
     return Math.floor(Math.random() * 4) as Edge;
   }
@@ -203,69 +338,159 @@ export class Airspace {
     return options[Math.floor(Math.random() * options.length)];
   }
 
-  /** Point on an edge, inset from corners so traffic doesn't skim adjacent borders. */
-  private pointOnEdge(edge: Edge): Vector2 {
+  private randomDestination(): Destination {
+    return DESTINATIONS[Math.floor(Math.random() * DESTINATIONS.length)];
+  }
+
+  /** Prefer a VOR not already assigned to another waiting departure. */
+  private randomDepartureDestination(): Destination {
+    const used = new Set(
+      this.aircraft.filter((a) => a.isWaiting).map((a) => a.destination.id),
+    );
+    const free = DESTINATIONS.filter((d) => !used.has(d.id));
+    const pool = free.length > 0 ? free : DESTINATIONS;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  private randomClearInteriorPoint(): Vector2 | null {
     const { width, height } = config.world;
-    const inset = config.spawn.edgeInset;
-    const x = inset + Math.random() * (width - 2 * inset);
-    const y = inset + Math.random() * (height - 2 * inset);
-    switch (edge) {
-      case Edge.Top:
-        return new Vector2(x, 0);
-      case Edge.Right:
-        return new Vector2(width, y);
-      case Edge.Bottom:
-        return new Vector2(x, height);
-      case Edge.Left:
-        return new Vector2(0, y);
+    const margin = config.spawn.minSeparation;
+    const min = config.spawn.minSeparation;
+    for (let attempt = 0; attempt < SPAWN_ATTEMPTS; attempt++) {
+      const point = new Vector2(
+        margin + Math.random() * (width - 2 * margin),
+        margin + Math.random() * (height - 2 * margin),
+      );
+      if (this.aircraft.some((a) => !a.isWaiting && a.position.distanceTo(point) < min)) continue;
+      if (DESTINATIONS.some((d) => d.position.distanceTo(point) < min)) continue;
+      return point;
     }
+    return null;
   }
 
   /**
-   * Prefer a heading toward the destination, then clamp into the inward cone
-   * so the aircraft never starts flying along the entry edge.
+   * Uniform pick along the clear parts of an edge (away from VORs and other aircraft).
+   * Avoids rejection-sampling bias that clustered spawns in the same gaps.
    */
-  private inwardHeading(edge: Edge, from: Vector2, to: Vector2): number {
-    const towardDest = vectorToHeading(to.sub(from));
-    const jittered = normalizeDeg(towardDest + (Math.random() - 0.5) * 40);
-    return this.clampToInwardCone(edge, jittered);
-  }
+  private randomClearPointOnEdge(edge: Edge): Vector2 | null {
+    const segments = this.clearSegments(edge);
+    if (segments.length === 0) return null;
 
-  private clampToInwardCone(edge: Edge, heading: number): number {
-    const margin = config.spawn.headingMarginDeg;
-    const [min, max] = this.inwardCone(edge, margin);
-    if (min <= max) {
-      if (heading >= min && heading <= max) return heading;
-      return Math.abs(shortestDelta(heading, min)) <= Math.abs(shortestDelta(heading, max))
-        ? min
-        : max;
+    let total = 0;
+    for (const [a, b] of segments) total += b - a;
+    let pick = Math.random() * total;
+    for (const [a, b] of segments) {
+      const length = b - a;
+      if (pick <= length) return this.pointOnEdgeAt(edge, a + pick);
+      pick -= length;
     }
-    // Cone wraps across 0° (bottom edge).
-    if (heading >= min || heading <= max) return heading;
-    return Math.abs(shortestDelta(heading, min)) <= Math.abs(shortestDelta(heading, max))
-      ? min
-      : max;
+    const last = segments[segments.length - 1];
+    return this.pointOnEdgeAt(edge, last[1]);
   }
 
-  /** Inclusive heading range pointing into the airspace for the given edge. */
-  private inwardCone(edge: Edge, margin: number): readonly [number, number] {
+  private clearSegments(edge: Edge): Segment[] {
+    const { width, height } = config.world;
+    const inset = config.spawn.edgeInset;
+    const min = config.spawn.minSeparation;
+    const maxT = edge === Edge.Top || edge === Edge.Bottom ? width : height;
+    const range: Segment = [inset, maxT - inset];
+
+    const blocked: Segment[] = [];
+    for (const destination of DESTINATIONS) {
+      const hole = this.blockedInterval(edge, destination.position, min, range);
+      if (hole) blocked.push(hole);
+    }
+    for (const aircraft of this.aircraft) {
+      if (aircraft.isWaiting) continue;
+      const hole = this.blockedInterval(edge, aircraft.position, min, range);
+      if (hole) blocked.push(hole);
+    }
+
+    return this.subtractSegments(range, blocked);
+  }
+
+  /** Interval of edge parameter t where distance to obstacle is below min. */
+  private blockedInterval(
+    edge: Edge,
+    obstacle: Vector2,
+    min: number,
+    range: Segment,
+  ): Segment | null {
+    const [lo, hi] = range;
+    let center: number;
+    let offset: number;
     switch (edge) {
       case Edge.Top:
-        return [90 + margin, 270 - margin];
-      case Edge.Right:
-        return [180 + margin, 360 - margin];
+        center = obstacle.x;
+        offset = obstacle.y;
+        break;
       case Edge.Bottom:
-        return [270 + margin, 90 - margin];
+        center = obstacle.x;
+        offset = config.world.height - obstacle.y;
+        break;
       case Edge.Left:
-        return [margin, 180 - margin];
+        center = obstacle.y;
+        offset = obstacle.x;
+        break;
+      case Edge.Right:
+        center = obstacle.y;
+        offset = config.world.width - obstacle.x;
+        break;
+    }
+
+    const halfSq = min * min - offset * offset;
+    if (halfSq <= 0) return null;
+    const half = Math.sqrt(halfSq);
+    const start = Math.max(lo, center - half);
+    const end = Math.min(hi, center + half);
+    return start < end ? [start, end] : null;
+  }
+
+  private subtractSegments(range: Segment, blocked: Segment[]): Segment[] {
+    let open: Segment[] = [range];
+    for (const [b0, b1] of blocked) {
+      const next: Segment[] = [];
+      for (const [a0, a1] of open) {
+        if (b1 <= a0 || b0 >= a1) {
+          next.push([a0, a1]);
+          continue;
+        }
+        if (b0 > a0) next.push([a0, Math.min(b0, a1)]);
+        if (b1 < a1) next.push([Math.max(b1, a0), a1]);
+      }
+      open = next.filter(([a, b]) => b - a > 1);
+    }
+    return open;
+  }
+
+  private pointOnEdgeAt(edge: Edge, t: number): Vector2 {
+    const { width, height } = config.world;
+    switch (edge) {
+      case Edge.Top:
+        return new Vector2(t, 0);
+      case Edge.Right:
+        return new Vector2(width, t);
+      case Edge.Bottom:
+        return new Vector2(t, height);
+      case Edge.Left:
+        return new Vector2(0, t);
     }
   }
 
-  private randomCallsign(): string {
-    const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-    const a = letters[Math.floor(Math.random() * letters.length)];
-    const b = letters[Math.floor(Math.random() * letters.length)];
-    const number = 100 + Math.floor(Math.random() * 900);
-    return `${a}${b}${number}`;
+  /** Uniform random heading in the inward cone for the entry edge. */
+  private randomInwardHeading(edge: Edge): number {
+    const margin = config.spawn.headingMarginDeg;
+    const span = 180 - 2 * margin;
+    const offset = Math.random() * span;
+    switch (edge) {
+      case Edge.Top:
+        return normalizeDeg(90 + margin + offset);
+      case Edge.Right:
+        return normalizeDeg(180 + margin + offset);
+      case Edge.Bottom:
+        return normalizeDeg(270 + margin + offset);
+      case Edge.Left:
+        return normalizeDeg(margin + offset);
+    }
   }
 }

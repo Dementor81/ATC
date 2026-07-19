@@ -7,7 +7,11 @@ export interface GameEvents {
   aircraftRemoved: { aircraft: Aircraft };
   aircraftSelected: { aircraft: Aircraft };
   aircraftDeselected: { aircraft: Aircraft };
-  aircraftHeadingChanged: { aircraft: Aircraft };
+  aircraftHeadingChanged: {
+    aircraft: Aircraft;
+    heading: number;
+    direction: "left" | "right";
+  };
   aircraftReachedDestination: { aircraft: Aircraft };
   aircraftMisled: { aircraft: Aircraft };
   closeCallDetected: { a: Aircraft; b: Aircraft };

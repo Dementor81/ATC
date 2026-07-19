@@ -2,9 +2,7 @@ import { Container, Graphics, Sprite, Text, Texture } from "pixi.js";
 import { config } from "../config";
 import type { Aircraft } from "../domain/Aircraft";
 
-const SIZE = 26;
 const TRACK_LENGTH = 55;
-const LABEL_GAP = SIZE * 0.7;
 const EDGE_LABEL_ZONE = 80;
 
 /** Visual representation of one aircraft: icon, callsign, heading track and selection ring. */
@@ -22,10 +20,9 @@ export class AircraftView extends Container {
 
     this.sprite = new Sprite(texture);
     this.sprite.anchor.set(0.5);
-    this.sprite.setSize(SIZE);
     this.sprite.tint = 0x8fd6ff;
 
-    this.ring.circle(0, 0, SIZE).stroke({ width: 2, color: 0xffd166 });
+    this.ring.circle(0, 0, config.aircraft.size).stroke({ width: 2, color: 0xffd166 });
     this.ring.visible = false;
 
     this.callsignLabel = new Text({
@@ -44,45 +41,67 @@ export class AircraftView extends Container {
   }
 
   setSelected(selected: boolean): void {
-    this.ring.visible = selected;
+    this.ring.visible = selected && this.aircraft.isAirborne;
   }
 
   /** Pull the latest state from the domain aircraft into the display. */
   sync(): void {
-    const { position, heading } = this.aircraft;
+    const { position, heading, phase, altitudeProgress, callsign, destination } = this.aircraft;
+    this.callsignLabel.text = `${callsign}\n${destination.name}`;
     this.position.set(position.x, position.y);
-    this.sprite.rotation = (heading * Math.PI) / 180;
 
-    const rad = (heading * Math.PI) / 180;
-    this.track
-      .clear()
-      .moveTo(0, 0)
-      .lineTo(Math.sin(rad) * TRACK_LENGTH, -Math.cos(rad) * TRACK_LENGTH)
-      .stroke({ width: 1.5, color: 0x3a5a6a });
+    const mini = config.aircraft.waitingSpriteSize;
+    const full = config.aircraft.size;
+    const size =
+      phase === "waiting" || phase === "linedUp"
+        ? mini
+        : phase === "climbing"
+          ? mini + (full - mini) * altitudeProgress
+          : full;
 
-    this.placeLabel(position.x, position.y);
+    this.sprite.setSize(size);
+    this.sprite.rotation = phase === "waiting" ? 0 : (heading * Math.PI) / 180;
+
+    const showChrome = phase !== "waiting";
+    this.callsignLabel.visible = showChrome;
+    this.track.visible = phase === "airborne";
+    this.ring.scale.set(size / full);
+
+    if (phase === "airborne") {
+      const rad = (heading * Math.PI) / 180;
+      this.track
+        .clear()
+        .moveTo(0, 0)
+        .lineTo(Math.sin(rad) * TRACK_LENGTH, -Math.cos(rad) * TRACK_LENGTH)
+        .stroke({ width: 1.5, color: 0x3a5a6a });
+      this.placeLabel(position.x, position.y, size);
+    } else if (showChrome) {
+      this.track.clear();
+      this.placeLabel(position.x, position.y, size);
+    }
   }
 
   /** Prefer the default offset; flip inward when near a world edge. */
-  private placeLabel(x: number, y: number): void {
+  private placeLabel(x: number, y: number, size: number): void {
     const { width, height } = config.world;
-    let offsetX = LABEL_GAP;
-    let offsetY = -LABEL_GAP;
+    const gap = size * 0.7;
+    let offsetX = gap;
+    let offsetY = -gap;
     this.callsignLabel.anchor.set(0, 1);
 
     if (x > width - EDGE_LABEL_ZONE) {
-      offsetX = -LABEL_GAP;
+      offsetX = -gap;
       this.callsignLabel.anchor.x = 1;
     } else if (x < EDGE_LABEL_ZONE) {
-      offsetX = LABEL_GAP;
+      offsetX = gap;
       this.callsignLabel.anchor.x = 0;
     }
 
     if (y < EDGE_LABEL_ZONE) {
-      offsetY = LABEL_GAP;
+      offsetY = gap;
       this.callsignLabel.anchor.y = 0;
     } else if (y > height - EDGE_LABEL_ZONE) {
-      offsetY = -LABEL_GAP;
+      offsetY = -gap;
       this.callsignLabel.anchor.y = 1;
     }
 

@@ -2,13 +2,16 @@ import { Application, Assets, Container, Graphics, Texture } from "pixi.js";
 import aircraftUrl from "../../assets/aircraft.svg";
 import type { Airspace } from "../domain/Airspace";
 import type { Aircraft } from "../domain/Aircraft";
+import { AIRFIELDS } from "../domain/airfields";
 import { DESTINATIONS } from "../domain/destinations";
 import type { GameEventBus } from "../domain/events/GameEvents";
 import type { Simulation } from "../domain/Simulation";
 import { AircraftView } from "./AircraftView";
+import { AirfieldView } from "./AirfieldView";
 import { Camera } from "./Camera";
 import { DestinationView } from "./DestinationView";
 import { HudView } from "./ui/HudView";
+import { RadioLogView } from "./ui/RadioLogView";
 import { SpeedControls } from "./ui/SpeedControls";
 
 /** Owns the PixiJS application and keeps the scene in sync with the domain. */
@@ -17,12 +20,14 @@ export class GameRenderer {
   readonly camera = new Camera();
 
   readonly world = new Container();
+  private readonly airfieldLayer = new Container();
   private readonly destinationLayer = new Container();
   private readonly aircraftLayer = new Container();
   private readonly warnings = new Graphics();
   private readonly aircraftViews = new Map<string, AircraftView>();
   private texture!: Texture;
   private hud!: HudView;
+  private radio!: RadioLogView;
   private speedControls!: SpeedControls;
 
   constructor(
@@ -42,17 +47,26 @@ export class GameRenderer {
 
     this.texture = await Assets.load(aircraftUrl);
 
+    for (const airfield of AIRFIELDS) {
+      this.airfieldLayer.addChild(new AirfieldView(airfield));
+    }
     for (const destination of DESTINATIONS) {
       this.destinationLayer.addChild(new DestinationView(destination));
     }
 
-    this.world.addChild(this.destinationLayer, this.warnings, this.aircraftLayer);
+    this.world.addChild(
+      this.airfieldLayer,
+      this.destinationLayer,
+      this.warnings,
+      this.aircraftLayer,
+    );
     this.app.stage.addChild(this.world);
     this.app.stage.hitArea = this.app.screen;
 
     this.hud = new HudView(this.bus);
+    this.radio = new RadioLogView(this.bus);
     this.speedControls = new SpeedControls(this.simulation, this.bus);
-    this.app.stage.addChild(this.hud, this.speedControls);
+    this.app.stage.addChild(this.hud, this.radio, this.speedControls);
 
     this.subscribe();
   }
@@ -79,7 +93,9 @@ export class GameRenderer {
   }
 
   private removeAircraft(aircraft: Aircraft): void {
-    this.aircraftViews.get(aircraft.id)?.destroy({ children: true });
+    const view = this.aircraftViews.get(aircraft.id);
+    if (!view) return;
+    view.destroy({ children: true });
     this.aircraftViews.delete(aircraft.id);
   }
 
@@ -93,6 +109,8 @@ export class GameRenderer {
     this.drawWarnings(airspace);
 
     this.hud.setElapsed(this.simulation.elapsedSeconds);
+    this.radio.update(this.simulation.elapsedSeconds);
+    this.radio.layout(this.app.screen.height);
     this.speedControls.layout(this.app.screen.width);
   }
 

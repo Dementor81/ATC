@@ -22,6 +22,10 @@ module.exports = {
         test: /\.svg$/,
         type: "asset/resource",
       },
+      {
+        test: /\.csv$/,
+        type: "asset/source",
+      },
     ],
   },
   plugins: [
@@ -30,8 +34,9 @@ module.exports = {
     }),
   ],
   devServer: {
-    static: false,
-    hot: true,
-    open: true,
+    compress: false,
+    port: 9000,
+    hot: false, // Enable hot module replacement
+    liveReload: false,
   },
 };

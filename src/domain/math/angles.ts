@@ -17,6 +17,13 @@ export function shortestDelta(from: number, to: number): number {
   return normalizeDeg(to - from + 180) - 180;
 }
 
+/** Shortest-turn direction from `from` to `to`, or null if already on heading. */
+export function turnDirection(from: number, to: number): "left" | "right" | null {
+  const delta = shortestDelta(from, to);
+  if (Math.abs(delta) < 1e-6) return null;
+  return delta < 0 ? "left" : "right";
+}
+
 /** Turn `current` toward `target` by at most `maxStep` degrees. */
 export function turnToward(current: number, target: number, maxStep: number): number {
   const delta = shortestDelta(current, target);

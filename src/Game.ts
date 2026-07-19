@@ -4,6 +4,7 @@ import type { GameEvents } from "./domain/events/GameEvents";
 import { Simulation } from "./domain/Simulation";
 import { InputController } from "./input/InputController";
 import { GameRenderer } from "./render/GameRenderer";
+import { RadioSpeech } from "./speech/RadioSpeech";
 
 /** Composition root. Wires the domain, rendering and input, and drives the loop. */
 export class Game {
@@ -21,10 +22,14 @@ export class Game {
       this.renderer.camera,
       this.airspace,
     );
+    const radioSpeech = new RadioSpeech(this.bus);
+
+    this.airspace.seedInitial();
 
     this.renderer.app.ticker.add((ticker) => {
       this.simulation.advance(ticker.deltaMS / 1000);
       input.update();
+      radioSpeech.update(this.simulation.elapsedSeconds);
       this.renderer.render(this.airspace);
     });
   }
