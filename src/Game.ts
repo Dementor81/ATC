@@ -14,7 +14,12 @@ export class Game {
   private readonly renderer = new GameRenderer(this.bus, this.simulation);
 
   async start(): Promise<void> {
-    await this.renderer.init();
+    this.simulation.setSpeed(0);
+
+    await this.renderer.init(() => {
+      this.airspace.seedInitial();
+      this.simulation.setSpeed(1);
+    });
 
     const input = new InputController(
       this.renderer.app.stage,
@@ -23,8 +28,6 @@ export class Game {
       this.airspace,
     );
     const radioSpeech = new RadioSpeech(this.bus);
-
-    this.airspace.seedInitial();
 
     this.renderer.app.ticker.add((ticker) => {
       this.simulation.advance(ticker.deltaMS / 1000);
