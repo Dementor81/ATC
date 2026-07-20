@@ -11,6 +11,7 @@ import { AirfieldView } from "./AirfieldView";
 import { Camera } from "./Camera";
 import { DestinationView } from "./DestinationView";
 import { HudView } from "./ui/HudView";
+import { MainMenuView } from "./ui/MainMenuView";
 import { RadioLogView } from "./ui/RadioLogView";
 import { SpeedControls } from "./ui/SpeedControls";
 
@@ -29,13 +30,14 @@ export class GameRenderer {
   private hud!: HudView;
   private radio!: RadioLogView;
   private speedControls!: SpeedControls;
+  private mainMenu!: MainMenuView;
 
   constructor(
     private readonly bus: GameEventBus,
     private readonly simulation: Simulation,
   ) {}
 
-  async init(): Promise<void> {
+  async init(onStart: () => void): Promise<void> {
     await this.app.init({
       resizeTo: window,
       background: "#0a0f14",
@@ -66,7 +68,10 @@ export class GameRenderer {
     this.hud = new HudView(this.bus);
     this.radio = new RadioLogView(this.bus);
     this.speedControls = new SpeedControls(this.simulation, this.bus);
-    this.app.stage.addChild(this.hud, this.radio, this.speedControls);
+    this.mainMenu = new MainMenuView(onStart);
+    this.app.stage.addChild(this.hud, this.radio, this.speedControls, this.mainMenu);
+    this.mainMenu.layout(this.app.screen.width, this.app.screen.height);
+    this.speedControls.layout(this.app.screen.width);
 
     this.subscribe();
   }
@@ -112,6 +117,9 @@ export class GameRenderer {
     this.radio.update(this.simulation.elapsedSeconds);
     this.radio.layout(this.app.screen.height);
     this.speedControls.layout(this.app.screen.width);
+    if (this.mainMenu.visible) {
+      this.mainMenu.layout(this.app.screen.width, this.app.screen.height);
+    }
   }
 
   private drawWarnings(airspace: Airspace): void {
