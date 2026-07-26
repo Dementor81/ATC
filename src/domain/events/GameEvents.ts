@@ -14,6 +14,8 @@ export interface GameEvents {
   };
   aircraftReachedDestination: { aircraft: Aircraft };
   aircraftMisled: { aircraft: Aircraft };
+  aircraftLandingCleared: { aircraft: Aircraft; runwayDesignator: string; accepted: boolean };
+  aircraftLanded: { aircraft: Aircraft };
   closeCallDetected: { a: Aircraft; b: Aircraft };
   collisionDetected: { a: Aircraft; b: Aircraft };
   simulationSpeedChanged: { speed: number };

@@ -30,6 +30,10 @@ export class HudView extends Container {
       this.handledCount++;
       this.refresh();
     });
+    bus.on("aircraftLanded", () => {
+      this.handledCount++;
+      this.refresh();
+    });
     bus.on("aircraftMisled", () => {
       this.misledCount++;
       this.refresh();

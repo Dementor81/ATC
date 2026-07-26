@@ -3,26 +3,72 @@ import { config, nmToWorld } from "../config";
 import type { Airfield } from "../domain/Airfield";
 import type { Runway } from "../domain/Runway";
 import { headingToVector } from "../domain/math/angles";
-import type { Vector2 } from "../domain/math/Vector2";
+import { Vector2 } from "../domain/math/Vector2";
 
 const RUNWAY_COLOR = 0x6b7280;
+const SELECTED_RUNWAY_COLOR = 0x4ade80;
 const CENTRELINE_COLOR = 0xc4c9d1;
+const HIGHLIGHT_COLOR = 0xffd166;
+const LANDING_ARROW_COLOR = 0x93c5fd;
+const LANDING_ARROW_SIZE = 14;
 const DASH = 8;
 const GAP = 6;
 
 /** Static map drawing for one airfield: runway strips and extended centrelines. */
 export class AirfieldView extends Container {
-  constructor(public readonly airfield: Airfield) {
+  private readonly highlight = new Graphics();
+  private readonly runwayGraphics: ReadonlyMap<Runway, Graphics>;
+
+  constructor(public readonly airfield: Airfield, landingHeading: number) {
     super();
 
-    const graphics = new Graphics();
+    const { x, y } = airfield.position;
+    this.highlight
+      .circle(x, y, config.airfield.clearanceMouseDistance)
+      .fill({ color: HIGHLIGHT_COLOR, alpha: 0.12 })
+      .stroke({ width: 1, color: HIGHLIGHT_COLOR, alpha: 0.4 });
+    this.highlight.visible = false;
+    this.addChild(this.highlight);
+
+    const runwayGraphics = new Map<Runway, Graphics>();
     for (const runway of airfield.runways) {
-      this.drawRunway(graphics, runway);
+      const graphics = new Graphics();
+      runwayGraphics.set(runway, graphics);
+      this.addChild(graphics);
     }
-    this.addChild(graphics);
+    this.runwayGraphics = runwayGraphics;
+    this.redraw(null);
+    this.addChild(this.drawLandingArrow(airfield.position, landingHeading));
   }
 
-  private drawRunway(g: Graphics, runway: Runway): void {
+  /** Small filled chevron at the airfield, pointing in the active landing direction. */
+  private drawLandingArrow(at: Vector2, heading: number): Graphics {
+    const dir = headingToVector(heading);
+    const tip = at.add(dir.scale(LANDING_ARROW_SIZE));
+    const base = at.sub(dir.scale(LANDING_ARROW_SIZE * 0.35));
+    const wing = new Vector2(-dir.y, dir.x).scale(LANDING_ARROW_SIZE * 0.5);
+    return new Graphics()
+      .poly(
+        [tip.x, tip.y, base.x + wing.x, base.y + wing.y, base.x - wing.x, base.y - wing.y],
+        true,
+      )
+      .fill({ color: LANDING_ARROW_COLOR, alpha: 0.95 });
+  }
+
+  /** Toggle the "close enough to clear a landing" glow, and colour the selected runway. */
+  setHover(runway: Runway | null): void {
+    this.highlight.visible = runway !== null;
+    this.redraw(runway);
+  }
+
+  private redraw(selected: Runway | null): void {
+    for (const [runway, graphics] of this.runwayGraphics) {
+      graphics.clear();
+      this.drawRunway(graphics, runway, runway === selected);
+    }
+  }
+
+  private drawRunway(g: Graphics, runway: Runway, selected: boolean): void {
     const [a, b] = runway.ends(this.airfield.position);
     const extension = headingToVector(runway.orientation).scale(
       nmToWorld(config.airfield.centrelineExtensionNm),
@@ -32,7 +78,11 @@ export class AirfieldView extends Container {
 
     g.moveTo(a.x, a.y)
       .lineTo(b.x, b.y)
-      .stroke({ width: config.airfield.runwayWidth, color: RUNWAY_COLOR, cap: "butt" });
+      .stroke({
+        width: config.airfield.runwayWidth,
+        color: selected ? SELECTED_RUNWAY_COLOR : RUNWAY_COLOR,
+        cap: "butt",
+      });
 
     g.moveTo(a.x, a.y)
       .lineTo(b.x, b.y)

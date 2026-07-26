@@ -1,5 +1,10 @@
 import { config } from "../config";
 import type { GameEventBus } from "../domain/events/GameEvents";
+import {
+  atcLandingClearance,
+  pilotLandingReadback,
+  pilotUnableToComply,
+} from "../domain/radio/landingPhrases";
 import { atcTurnClearance, pilotTurnReadback } from "../domain/radio/turnPhrases";
 import { assignAtcVoice, assignVoice } from "./assignVoice";
 import { detectAtcVoice, detectVoiceList } from "./detectVoiceList";
@@ -33,6 +38,23 @@ export class RadioSpeech {
 
       this.pendingPilot = {
         text: pilotTurnReadback(aircraft.spokenCallsign, direction, heading),
+        settings: assignVoice(aircraft.id, this.voices, aircraft.language),
+        delay: config.aircraft.reactionTimeSeconds,
+      };
+    });
+
+    bus.on("aircraftLandingCleared", ({ aircraft, runwayDesignator, accepted }) => {
+      this.resetSpeech();
+
+      this.enqueue({
+        text: atcLandingClearance(aircraft.spokenCallsign, runwayDesignator),
+        settings: this.atcVoice,
+      });
+
+      this.pendingPilot = {
+        text: accepted
+          ? pilotLandingReadback(aircraft.spokenCallsign, runwayDesignator)
+          : pilotUnableToComply(aircraft.spokenCallsign),
         settings: assignVoice(aircraft.id, this.voices, aircraft.language),
         delay: config.aircraft.reactionTimeSeconds,
       };

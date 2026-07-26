@@ -12,6 +12,11 @@ export function normalizeDeg(deg: number): number {
   return ((deg % 360) + 360) % 360;
 }
 
+/** Round a heading to the nearest multiple of `step` degrees (default 5°). */
+export function roundHeading(deg: number, step = 5): number {
+  return normalizeDeg(Math.round(deg / step) * step);
+}
+
 /** Signed shortest angular difference from `from` to `to`, in (-180, 180]. */
 export function shortestDelta(from: number, to: number): number {
   return normalizeDeg(to - from + 180) - 180;

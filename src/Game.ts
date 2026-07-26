@@ -11,7 +11,7 @@ export class Game {
   private readonly bus = new EventBus<GameEvents>();
   private readonly airspace = new Airspace(this.bus);
   private readonly simulation = new Simulation(this.airspace, this.bus);
-  private readonly renderer = new GameRenderer(this.bus, this.simulation);
+  private readonly renderer = new GameRenderer(this.bus, this.simulation, this.airspace);
 
   async start(): Promise<void> {
     this.simulation.setSpeed(0);

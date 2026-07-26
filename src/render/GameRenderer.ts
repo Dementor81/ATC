@@ -1,7 +1,7 @@
 import { Application, Assets, Container, Graphics, Texture } from "pixi.js";
 import aircraftUrl from "../../assets/aircraft.svg";
-import type { Airspace } from "../domain/Airspace";
 import type { Aircraft } from "../domain/Aircraft";
+import type { Airspace } from "../domain/Airspace";
 import { AIRFIELDS } from "../domain/airfields";
 import { DESTINATIONS } from "../domain/destinations";
 import type { GameEventBus } from "../domain/events/GameEvents";
@@ -26,6 +26,7 @@ export class GameRenderer {
   private readonly aircraftLayer = new Container();
   private readonly warnings = new Graphics();
   private readonly aircraftViews = new Map<string, AircraftView>();
+  private readonly airfieldViews: AirfieldView[] = [];
   private texture!: Texture;
   private hud!: HudView;
   private radio!: RadioLogView;
@@ -35,6 +36,7 @@ export class GameRenderer {
   constructor(
     private readonly bus: GameEventBus,
     private readonly simulation: Simulation,
+    private readonly airspace: Airspace,
   ) {}
 
   async init(onStart: () => void): Promise<void> {
@@ -50,7 +52,13 @@ export class GameRenderer {
     this.texture = await Assets.load(aircraftUrl);
 
     for (const airfield of AIRFIELDS) {
-      this.airfieldLayer.addChild(new AirfieldView(airfield));
+      const runway = airfield.runways[0];
+      const landingHeading = runway
+        ? runway.takeoffHeading(this.airspace.windFromDeg)
+        : 0;
+      const view = new AirfieldView(airfield, landingHeading);
+      this.airfieldViews.push(view);
+      this.airfieldLayer.addChild(view);
     }
     for (const destination of DESTINATIONS) {
       this.destinationLayer.addChild(new DestinationView(destination));
@@ -111,6 +119,10 @@ export class GameRenderer {
     this.world.position.set(this.camera.offsetX, this.camera.offsetY);
 
     for (const view of this.aircraftViews.values()) view.sync();
+    const hover = airspace.clearanceHover;
+    for (const view of this.airfieldViews) {
+      view.setHover(hover?.airfield === view.airfield ? hover.runway : null);
+    }
     this.drawWarnings(airspace);
 
     this.hud.setElapsed(this.simulation.elapsedSeconds);

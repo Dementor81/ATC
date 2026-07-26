@@ -46,7 +46,8 @@ export class AircraftView extends Container {
 
   /** Pull the latest state from the domain aircraft into the display. */
   sync(): void {
-    const { position, heading, phase, altitudeProgress, callsign, destination } = this.aircraft;
+    const { position, heading, phase, altitudeProgress, landingProgress, callsign, destination } =
+      this.aircraft;
     this.callsignLabel.text = `${callsign}\n${destination.name}`;
     this.position.set(position.x, position.y);
 
@@ -57,17 +58,20 @@ export class AircraftView extends Container {
         ? mini
         : phase === "climbing"
           ? mini + (full - mini) * altitudeProgress
-          : full;
+          : phase === "final"
+            ? full - (full - mini) * landingProgress
+            : full;
 
     this.sprite.setSize(size);
     this.sprite.rotation = phase === "waiting" ? 0 : (heading * Math.PI) / 180;
 
     const showChrome = phase !== "waiting";
+    const showTrack = phase === "airborne" || phase === "final";
     this.callsignLabel.visible = showChrome;
-    this.track.visible = phase === "airborne";
+    this.track.visible = showTrack;
     this.ring.scale.set(size / full);
 
-    if (phase === "airborne") {
+    if (showTrack) {
       const rad = (heading * Math.PI) / 180;
       this.track
         .clear()

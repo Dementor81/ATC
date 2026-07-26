@@ -1,6 +1,11 @@
 import { Container, Text } from "pixi.js";
 import { config } from "../../config";
 import type { GameEventBus } from "../../domain/events/GameEvents";
+import {
+  atcLandingClearance,
+  pilotLandingReadback,
+  pilotUnableToComply,
+} from "../../domain/radio/landingPhrases";
 import { atcTurnClearance, pilotTurnReadback } from "../../domain/radio/turnPhrases";
 import { assignVoice } from "../../speech/assignVoice";
 import { detectVoiceList } from "../../speech/detectVoiceList";
@@ -32,6 +37,19 @@ export class RadioLogView extends Container {
       const voice = assignVoice(aircraft.id, this.voices, aircraft.language);
       this.pending = {
         text: `RX  ${pilotTurnReadback(aircraft.spokenCallsign, direction, heading)}  [${voice.nameIncludes} ${voice.language}]`,
+        delay: config.aircraft.reactionTimeSeconds,
+      };
+    });
+
+    bus.on("aircraftLandingCleared", ({ aircraft, runwayDesignator, accepted }) => {
+      this.outgoing.text = `TX  ${atcLandingClearance(aircraft.callsign, runwayDesignator)}`;
+      this.incoming.text = "";
+      const voice = assignVoice(aircraft.id, this.voices, aircraft.language);
+      const reply = accepted
+        ? pilotLandingReadback(aircraft.spokenCallsign, runwayDesignator)
+        : pilotUnableToComply(aircraft.spokenCallsign);
+      this.pending = {
+        text: `RX  ${reply}  [${voice.nameIncludes} ${voice.language}]`,
         delay: config.aircraft.reactionTimeSeconds,
       };
     });

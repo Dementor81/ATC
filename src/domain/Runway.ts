@@ -5,7 +5,6 @@ import { Vector2 } from "./math/Vector2";
 /** One runway: orientation, length, and offset from its airfield. */
 export class Runway {
   constructor(
-    public readonly id: string,
     /** Aviation heading of the runway axis (degrees). */
     public readonly orientation: number,
     public readonly lengthNm: number,
@@ -29,10 +28,25 @@ export class Runway {
 
   /** Takeoff heading into the wind (closest of the two runway directions). */
   takeoffHeading(windFromDeg: number): number {
+    return this.closestHeading(windFromDeg);
+  }
+
+  /** Whichever of the two runway directions is closer to an arbitrary reference heading. */
+  closestHeading(referenceDeg: number): number {
     const a = normalizeDeg(this.orientation);
     const b = normalizeDeg(this.orientation + 180);
-    const wind = normalizeDeg(windFromDeg);
-    return Math.abs(shortestDelta(a, wind)) <= Math.abs(shortestDelta(b, wind)) ? a : b;
+    const reference = normalizeDeg(referenceDeg);
+    return Math.abs(shortestDelta(a, reference)) <= Math.abs(shortestDelta(b, reference)) ? a : b;
+  }
+
+  /**
+   * Signed perpendicular distance from a point to the infinite line through the runway,
+   * for an aircraft flying `heading`. Positive when the point is to the right of course.
+   */
+  centrelineOffset(airfieldPosition: Vector2, heading: number, point: Vector2): number {
+    const direction = headingToVector(heading);
+    const v = point.sub(this.center(airfieldPosition));
+    return direction.x * v.y - direction.y * v.x;
   }
 
   /** Upwind threshold: start of the takeoff roll for the given takeoff heading. */

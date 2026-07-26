@@ -2,7 +2,7 @@ import { Container, FederatedPointerEvent, Graphics } from "pixi.js";
 import { config } from "../config";
 import type { Aircraft } from "../domain/Aircraft";
 import type { Airspace } from "../domain/Airspace";
-import { headingToVector, vectorToHeading } from "../domain/math/angles";
+import { headingToVector, roundHeading, vectorToHeading } from "../domain/math/angles";
 import type { Vector2 } from "../domain/math/Vector2";
 import type { Camera } from "../render/Camera";
 
@@ -55,6 +55,9 @@ export class InputController {
 
   private onMove = (event: FederatedPointerEvent): void => {
     const world = this.camera.screenToWorld(event.global.x, event.global.y);
+    const airfield = this.airspace.findAirfieldNear(world);
+    const runway = airfield ? this.airspace.nearestRunway(airfield, world) : null;
+    this.airspace.setClearanceHover(airfield && runway ? { airfield, runway } : null);
 
     if (this.waitingDrag) {
       this.waitingDrag.setPosition(world);
@@ -68,7 +71,7 @@ export class InputController {
       this.preview.clear();
       return;
     }
-    this.pendingHeading = vectorToHeading(toPointer);
+    this.pendingHeading = roundHeading(vectorToHeading(toPointer));
     this.drawPreview(this.headingDrag, this.pendingHeading);
   };
 
@@ -86,7 +89,17 @@ export class InputController {
     }
 
     if (this.headingDrag && this.pendingHeading !== null) {
-      this.airspace.commandHeading(this.headingDrag, this.pendingHeading);
+      const hover = this.airspace.clearanceHover;
+      if (hover) {
+        this.airspace.commandLandingClearance(
+          this.headingDrag,
+          hover.airfield,
+          hover.runway,
+          this.pendingHeading,
+        );
+      } else {
+        this.airspace.commandHeading(this.headingDrag, this.pendingHeading);
+      }
     }
     this.headingDrag = null;
     this.pendingHeading = null;

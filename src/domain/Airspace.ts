@@ -1,20 +1,24 @@
-import { config } from "../config";
+import { config, nmToWorld } from "../config";
 import { Aircraft, type AircraftPhase } from "./Aircraft";
-import type { Airfield } from "./Airfield";
+import { Airfield } from "./Airfield";
 import { AIRFIELDS } from "./airfields";
 import { makeFlightIdentity, pickAirline } from "./airlines";
 import type { Destination } from "./Destination";
 import { DESTINATIONS } from "./destinations";
 import { Edge } from "./Edge";
 import type { GameEventBus } from "./events/GameEvents";
+import type { NavTarget } from "./NavTarget";
 import type { Runway } from "./Runway";
-import { normalizeDeg, turnDirection } from "./math/angles";
+import { normalizeDeg, shortestDelta, turnDirection } from "./math/angles";
 import { Vector2 } from "./math/Vector2";
 
 /** A pair of aircraft that are closer than the minimum separation. */
 export type Conflict = readonly [Aircraft, Aircraft];
 
 export type RunwayHit = { airfield: Airfield; runway: Runway };
+
+/** Airfield and runway the mouse is currently close enough to for a landing clearance. */
+export type ClearanceHover = { airfield: Airfield; runway: Runway };
 
 const SPAWN_ATTEMPTS = 24;
 
@@ -24,6 +28,7 @@ type Segment = readonly [number, number];
 export class Airspace {
   private readonly aircraft: Aircraft[] = [];
   private _selected: Aircraft | null = null;
+  private _clearanceHover: ClearanceHover | null = null;
   private _handledCount = 0;
   private _misledCount = 0;
   private _closeCallCount = 0;
@@ -66,6 +71,15 @@ export class Airspace {
     return this._conflicts;
   }
 
+  /** Airfield/runway currently highlighted because the mouse is close enough to clear a landing. */
+  get clearanceHover(): ClearanceHover | null {
+    return this._clearanceHover;
+  }
+
+  setClearanceHover(hover: ClearanceHover | null): void {
+    this._clearanceHover = hover;
+  }
+
   select(aircraft: Aircraft): void {
     if (!aircraft.isAirborne) return;
     if (this._selected === aircraft) return;
@@ -88,6 +102,59 @@ export class Airspace {
     const target = normalizeDeg(heading);
     aircraft.setTargetHeading(target);
     this.bus.emit("aircraftHeadingChanged", { aircraft, heading: target, direction });
+  }
+
+  /** Attempt a landing clearance onto `runway`, approaching in the player's drag direction. */
+  commandLandingClearance(
+    aircraft: Aircraft,
+    airfield: Airfield,
+    runway: Runway,
+    dragHeading: number,
+  ): void {
+    if (!aircraft.isAirborne) return;
+    const inboundHeading = runway.closestHeading(dragHeading);
+
+    const threshold = runway.threshold(airfield.position, inboundHeading);
+    const distance = aircraft.position.distanceTo(threshold);
+    const headingOff = Math.abs(shortestDelta(aircraft.heading, inboundHeading));
+
+    const withinCone = headingOff <= config.aircraft.interceptConeDeg;
+    const withinRange =
+      distance >= nmToWorld(config.aircraft.finalApproachNm) &&
+      distance <= nmToWorld(config.aircraft.maxClearanceNm);
+    const accepted = withinCone && withinRange;
+
+    const runwayDesignator = airfield.runwayDesignator(runway, inboundHeading);
+    this.bus.emit("aircraftLandingCleared", { aircraft, runwayDesignator, accepted });
+    if (accepted) aircraft.clearToLand(runway, airfield.position, inboundHeading);
+  }
+
+  /** Nearest airfield within clearance-hover distance of a world point, or null. */
+  findAirfieldNear(point: Vector2): Airfield | null {
+    let best: Airfield | null = null;
+    let bestDistance: number = config.airfield.clearanceMouseDistance;
+    for (const airfield of AIRFIELDS) {
+      const distance = airfield.position.distanceTo(point);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = airfield;
+      }
+    }
+    return best;
+  }
+
+  /** Runway of an airfield physically closest to a world point. */
+  nearestRunway(airfield: Airfield, point: Vector2): Runway | null {
+    let best: Runway | null = null;
+    let bestDistance = Infinity;
+    for (const runway of airfield.runways) {
+      const distance = runway.distanceToPoint(airfield.position, point);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = runway;
+      }
+    }
+    return best;
   }
 
   /** Place opening traffic already en route (interior, spaced, clear of edges/VORs). */
@@ -211,7 +278,7 @@ export class Airspace {
       this.addAircraft(
         position,
         this.randomInwardHeading(entryEdge),
-        this.randomDestinationAwayFrom(entryEdge),
+        this.pickInboundDestination(() => this.randomDestinationAwayFrom(entryEdge)),
       );
       return true;
     }
@@ -223,7 +290,7 @@ export class Airspace {
       const position = this.randomClearInteriorPoint();
       if (!position) continue;
 
-      const destination = this.randomDestination();
+      const destination = this.pickInboundDestination(() => this.randomDestination());
       const heading = Math.random() * 360;
       this.addAircraft(position, heading, destination);
       return true;
@@ -231,10 +298,17 @@ export class Airspace {
     return false;
   }
 
+  /** Bound for the airport with the configured chance, otherwise a random VOR. */
+  private pickInboundDestination(pickVor: () => Destination): NavTarget {
+    const airfield = AIRFIELDS[0];
+    if (airfield && Math.random() < config.spawn.airportDestinationChance) return airfield;
+    return pickVor();
+  }
+
   private addAircraft(
     position: Vector2,
     heading: number,
-    destination: Destination,
+    destination: NavTarget,
     phase: AircraftPhase = "airborne",
   ): void {
     const { callsign, spokenCallsign, language } = makeFlightIdentity(pickAirline());
@@ -260,10 +334,23 @@ export class Airspace {
     for (let i = this.aircraft.length - 1; i >= 0; i--) {
       const aircraft = this.aircraft[i];
       if (aircraft.isWaiting) continue;
+
+      if (aircraft.hasLanded) {
+        this.aircraft.splice(i, 1);
+        if (this._selected === aircraft) this.deselect();
+        this._handledCount++;
+        this.bus.emit("aircraftLanded", { aircraft });
+        this.bus.emit("aircraftRemoved", { aircraft });
+        continue;
+      }
+
       const p = aircraft.position;
       const strayed =
         p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin;
-      const arrived = aircraft.hasReachedDestination(config.aircraft.destinationRadius);
+      // Airport-bound aircraft can only finish by landing, not by mere proximity.
+      const boundForAirport = aircraft.destination instanceof Airfield;
+      const arrived =
+        !boundForAirport && aircraft.hasReachedDestination(config.aircraft.destinationRadius);
       if (!arrived && !strayed) continue;
 
       this.aircraft.splice(i, 1);
@@ -345,9 +432,9 @@ export class Airspace {
   /** Prefer a VOR not already assigned to another waiting departure. */
   private randomDepartureDestination(): Destination {
     const used = new Set(
-      this.aircraft.filter((a) => a.isWaiting).map((a) => a.destination.id),
+      this.aircraft.filter((a) => a.isWaiting).map((a) => a.destination.name),
     );
-    const free = DESTINATIONS.filter((d) => !used.has(d.id));
+    const free = DESTINATIONS.filter((d) => !used.has(d.name));
     const pool = free.length > 0 ? free : DESTINATIONS;
     return pool[Math.floor(Math.random() * pool.length)];
   }
