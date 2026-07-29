@@ -194,7 +194,9 @@ export class Airspace {
     if (!aircraft.isWaiting) return;
     const heading = runway.takeoffHeading(this.windFromDeg);
     const threshold = runway.threshold(airfield.position, heading);
+    const runwayDesignator = airfield.runwayDesignator(runway, heading);
     aircraft.lineUp(threshold, heading);
+    this.bus.emit("aircraftTakeoffCleared", { aircraft, runwayDesignator });
     this.layoutHoldRow();
   }
 
@@ -329,7 +331,6 @@ export class Airspace {
   }
 
   private removeArrivedAndStrayed(): void {
-    const margin = 120;
     const { width, height } = config.world;
     for (let i = this.aircraft.length - 1; i >= 0; i--) {
       const aircraft = this.aircraft[i];
@@ -345,8 +346,7 @@ export class Airspace {
       }
 
       const p = aircraft.position;
-      const strayed =
-        p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin;
+      const strayed = p.x <= 0 || p.y <= 0 || p.x >= width || p.y >= height;
       // Airport-bound aircraft can only finish by landing, not by mere proximity.
       const boundForAirport = aircraft.destination instanceof Airfield;
       const arrived =

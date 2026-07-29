@@ -6,6 +6,10 @@ import {
   pilotLandingReadback,
   pilotUnableToComply,
 } from "../../domain/radio/landingPhrases";
+import {
+  atcTakeoffClearance,
+  pilotTakeoffReadback,
+} from "../../domain/radio/takeoffPhrases";
 import { atcTurnClearance, pilotTurnReadback } from "../../domain/radio/turnPhrases";
 import { assignVoice } from "../../speech/assignVoice";
 import { detectVoiceList } from "../../speech/detectVoiceList";
@@ -36,7 +40,7 @@ export class RadioLogView extends Container {
       this.incoming.text = "";
       const voice = assignVoice(aircraft.id, this.voices, aircraft.language);
       this.pending = {
-        text: `RX  ${pilotTurnReadback(aircraft.spokenCallsign, direction, heading)}  [${voice.nameIncludes} ${voice.language}]`,
+        text: `RX  ${pilotTurnReadback(aircraft.callsign, direction, heading)}  [${voice.nameIncludes} ${voice.language}]`,
         delay: config.aircraft.reactionTimeSeconds,
       };
     });
@@ -46,10 +50,20 @@ export class RadioLogView extends Container {
       this.incoming.text = "";
       const voice = assignVoice(aircraft.id, this.voices, aircraft.language);
       const reply = accepted
-        ? pilotLandingReadback(aircraft.spokenCallsign, runwayDesignator)
-        : pilotUnableToComply(aircraft.spokenCallsign);
+        ? pilotLandingReadback(aircraft.callsign, runwayDesignator)
+        : pilotUnableToComply(aircraft.callsign);
       this.pending = {
         text: `RX  ${reply}  [${voice.nameIncludes} ${voice.language}]`,
+        delay: config.aircraft.reactionTimeSeconds,
+      };
+    });
+
+    bus.on("aircraftTakeoffCleared", ({ aircraft, runwayDesignator }) => {
+      this.outgoing.text = `TX  ${atcTakeoffClearance(aircraft.callsign, runwayDesignator)}`;
+      this.incoming.text = "";
+      const voice = assignVoice(aircraft.id, this.voices, aircraft.language);
+      this.pending = {
+        text: `RX  ${pilotTakeoffReadback(aircraft.callsign, runwayDesignator)}  [${voice.nameIncludes} ${voice.language}]`,
         delay: config.aircraft.reactionTimeSeconds,
       };
     });

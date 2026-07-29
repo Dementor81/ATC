@@ -5,6 +5,10 @@ import {
   pilotLandingReadback,
   pilotUnableToComply,
 } from "../domain/radio/landingPhrases";
+import {
+  atcTakeoffClearance,
+  pilotTakeoffReadback,
+} from "../domain/radio/takeoffPhrases";
 import { atcTurnClearance, pilotTurnReadback } from "../domain/radio/turnPhrases";
 import { assignAtcVoice, assignVoice } from "./assignVoice";
 import { detectAtcVoice, detectVoiceList } from "./detectVoiceList";
@@ -55,6 +59,21 @@ export class RadioSpeech {
         text: accepted
           ? pilotLandingReadback(aircraft.spokenCallsign, runwayDesignator)
           : pilotUnableToComply(aircraft.spokenCallsign),
+        settings: assignVoice(aircraft.id, this.voices, aircraft.language),
+        delay: config.aircraft.reactionTimeSeconds,
+      };
+    });
+
+    bus.on("aircraftTakeoffCleared", ({ aircraft, runwayDesignator }) => {
+      this.resetSpeech();
+
+      this.enqueue({
+        text: atcTakeoffClearance(aircraft.spokenCallsign, runwayDesignator),
+        settings: this.atcVoice,
+      });
+
+      this.pendingPilot = {
+        text: pilotTakeoffReadback(aircraft.spokenCallsign, runwayDesignator),
         settings: assignVoice(aircraft.id, this.voices, aircraft.language),
         delay: config.aircraft.reactionTimeSeconds,
       };
