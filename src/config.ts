@@ -33,7 +33,7 @@ export const config = {
     /** Delay before a commanded heading is acted on (pilot reaction). */
     reactionTimeSeconds: 1,
     /** Seconds on the runway before climb begins. */
-    departureHoldSeconds: 3,
+    departureHoldSeconds: 5,
     /** Distance after liftoff before full altitude / ATC control. */
     climbDistanceNm: 3,
     /** Also the minimum distance to grant landing clearance, and where descent may begin. */

@@ -24,6 +24,18 @@ export class Airfield {
     const [forward, reciprocal] = this.designators.get(runway) ?? ["", ""];
     return Math.abs(shortestDelta(runway.orientation, heading)) < 90 ? forward : reciprocal;
   }
+
+  /**
+   * Parallel role for `runway` as seen flying `heading`: L/C/R among parallels,
+   * or null when it is the only runway for that number (draw both cone sides).
+   */
+  parallelSide(runway: Runway, heading: number): "L" | "C" | "R" | null {
+    const number = runwayNumber(heading);
+    const parallel = this.runways.filter(
+      (r) => runwayNumber(r.closestHeading(heading)) === number,
+    );
+    return parallelSideOf(runway, heading, this.position, parallel);
+  }
 }
 
 /** Precompute both-direction designators for every runway, once, at startup. */
@@ -49,7 +61,7 @@ function designatorFor(
 ): string {
   const number = runwayNumber(heading);
   const parallel = runways.filter((r) => runwayNumber(r.closestHeading(heading)) === number);
-  return number + sideSuffix(runway, heading, airfieldPosition, parallel);
+  return number + (parallelSideOf(runway, heading, airfieldPosition, parallel) ?? "");
 }
 
 /** Two-digit runway number for a heading, e.g. 87° -> "09", 0°/360° -> "36". */
@@ -58,14 +70,14 @@ function runwayNumber(heading: number): string {
   return String(rounded === 0 ? 36 : rounded).padStart(2, "0");
 }
 
-/** "L"/"C"/"R" among parallel runways, ordered left-to-right as seen flying `heading`. */
-function sideSuffix(
+/** L/C/R among parallels ordered left-to-right as seen flying `heading`; null if alone. */
+function parallelSideOf(
   runway: Runway,
   heading: number,
   airfieldPosition: Vector2,
   parallel: readonly Runway[],
-): string {
-  if (parallel.length <= 1) return "";
+): "L" | "C" | "R" | null {
+  if (parallel.length <= 1) return null;
   const direction = headingToVector(heading);
   const lateral = (r: Runway): number => {
     const v = r.center(airfieldPosition).sub(airfieldPosition);

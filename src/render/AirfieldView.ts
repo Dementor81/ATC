@@ -2,7 +2,7 @@ import { Container, Graphics } from "pixi.js";
 import { config, nmToWorld } from "../config";
 import type { Airfield } from "../domain/Airfield";
 import type { Runway } from "../domain/Runway";
-import { headingToVector } from "../domain/math/angles";
+import { headingToVector, normalizeDeg } from "../domain/math/angles";
 import { Vector2 } from "../domain/math/Vector2";
 
 const RUNWAY_COLOR = 0x6b7280;
@@ -11,6 +11,7 @@ const CENTRELINE_COLOR = 0xc4c9d1;
 const HIGHLIGHT_COLOR = 0xffd166;
 const LANDING_ARROW_COLOR = 0x93c5fd;
 const LANDING_ARROW_SIZE = 14;
+const INTERCEPT_TICK_LENGTH = 22;
 const DASH = 8;
 const GAP = 6;
 
@@ -18,9 +19,11 @@ const GAP = 6;
 export class AirfieldView extends Container {
   private readonly highlight = new Graphics();
   private readonly runwayGraphics: ReadonlyMap<Runway, Graphics>;
+  private readonly landingHeading: number;
 
   constructor(public readonly airfield: Airfield, landingHeading: number) {
     super();
+    this.landingHeading = landingHeading;
 
     const { x, y } = airfield.position;
     this.highlight
@@ -90,6 +93,32 @@ export class AirfieldView extends Container {
 
     this.drawDashed(g, beyondA, a);
     this.drawDashed(g, b, beyondB);
+    this.drawInterceptTicks(g, runway);
+  }
+
+  /** Short ±interceptConeDeg ticks at the final-approach point (outer sides for parallels). */
+  private drawInterceptTicks(g: Graphics, runway: Runway): void {
+    const side = this.airfield.parallelSide(runway, this.landingHeading);
+    if (side === "C") return;
+
+    const threshold = runway.threshold(this.airfield.position, this.landingHeading);
+    const inbound = headingToVector(this.landingHeading);
+    const fa = threshold.sub(inbound.scale(nmToWorld(config.aircraft.finalApproachNm)));
+    const cone = config.aircraft.interceptConeDeg;
+    // Outbound from FA: left of inbound course is +cone from reciprocal, right is −cone.
+    if (side === null || side === "L") {
+      this.drawTick(g, fa, normalizeDeg(this.landingHeading + 180 + cone));
+    }
+    if (side === null || side === "R") {
+      this.drawTick(g, fa, normalizeDeg(this.landingHeading + 180 - cone));
+    }
+  }
+
+  private drawTick(g: Graphics, from: Vector2, heading: number): void {
+    const tip = from.add(headingToVector(heading).scale(INTERCEPT_TICK_LENGTH));
+    g.moveTo(from.x, from.y)
+      .lineTo(tip.x, tip.y)
+      .stroke({ width: 1, color: CENTRELINE_COLOR, cap: "butt" });
   }
 
   private drawDashed(g: Graphics, from: Vector2, to: Vector2): void {
